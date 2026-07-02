@@ -717,6 +717,28 @@ class Camera extends Element {
         };
     }
 
+    // intersect a SPECIFIC splat at the given normalized screen coordinate (0-1).
+    // Unlike intersect(), this ignores other splats' depth — essential when splats
+    // overlap and you need to pick a point on one particular splat.
+    async intersectSplat(target: Splat, x: number, y: number) {
+        this.picker.prepareDepth(target);
+        const normalizedDepth = await this.picker.readDepth(x, y);
+        if (normalizedDepth === null) {
+            return null;
+        }
+
+        const linearDepth = normalizedDepth * (this.far - this.near) + this.near;
+        const screenX = x * this.scene.canvas.clientWidth;
+        const screenY = y * this.scene.canvas.clientHeight;
+
+        this.getRay(screenX, screenY, ray);
+        const t = linearDepth / ray.direction.dot(this.mainCamera.forward);
+        const position = new Vec3();
+        position.copy(ray.origin).add(vec.copy(ray.direction).mulScalar(t));
+
+        return { splat: target, position, distance: t };
+    }
+
     // intersect the scene at the normalized screen location (0-1 range) and focus the camera on this location
     async pickFocalPoint(x: number, y: number) {
         const result = await this.intersect(x, y);
