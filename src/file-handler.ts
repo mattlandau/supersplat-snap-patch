@@ -1,8 +1,9 @@
-import { path, Quat, Vec3 } from 'playcanvas';
+import { ADDRESS_CLAMP_TO_EDGE, path, PIXELFORMAT_RGBA8, Quat, Texture, Vec3 } from 'playcanvas';
 
 import { CreateDropHandler } from './drop-handler';
-import { ElementType } from './element';
+import { Element, ElementType } from './element';
 import { Events } from './events';
+import { ImageElement } from './image-element';
 import { BrowserFileSystem, MappedReadFileSystem } from './io';
 import { Scene } from './scene';
 import { Splat } from './splat';
@@ -102,6 +103,7 @@ const allImportTypes = {
         'application/ply': ['.ply'],
         'application/x-gaussian-splat': ['.json', '.sog', '.splat', '.ksplat', '.spz'],
         'image/webp': ['.webp'],
+        'image/png': ['.png'],
         'application/json': ['.lcc'],
         'application/octet-stream': ['.bin'],
         'text/plain': ['.txt']
@@ -301,11 +303,47 @@ const initFileHandler = (scene: Scene, events: Events, dropTarget: HTMLElement) 
         }
     };
 
+    // import a PNG file as a flat, textured plane placed at the camera's focal point
+    const importImage = async (file: ImportFile) => {
+        try {
+            const blob = file.contents ?? await (await fetch(file.url)).blob();
+            const bitmap = await createImageBitmap(blob);
+
+            const texture = new Texture(scene.graphicsDevice, {
+                name: file.filename,
+                width: bitmap.width,
+                height: bitmap.height,
+                format: PIXELFORMAT_RGBA8,
+                mipmaps: true,
+                addressU: ADDRESS_CLAMP_TO_EDGE,
+                addressV: ADDRESS_CLAMP_TO_EDGE
+            });
+            texture.setSource(bitmap);
+            bitmap.close();
+
+            const image = new ImageElement(texture, file.filename);
+
+            // size the plane relative to the current scene so it's neither
+            // invisibly tiny nor absurdly huge next to existing content
+            const bound = scene.bound;
+            const diagonal = bound.halfExtents.length() * 2;
+            const size = diagonal > 1e-4 ? diagonal * 0.25 : 1;
+            image.move(scene.camera.focalPoint, undefined, new Vec3(size, size, size));
+            image.faceCamera(scene.camera.mainCamera.getPosition());
+
+            await scene.add(image);
+            return image;
+        } catch (error) {
+            await showLoadError(error.message ?? error, file.filename);
+            return null;
+        }
+    };
+
     // figure out what the set of files are (ply sequence, document, sog set, ply) and then import them
     const importFiles = async (files: ImportFile[], animationFrame = false) => {
         const filenames = files.map(f => f.filename.toLowerCase());
 
-        const result: Splat[] = [];
+        const result: Element[] = [];
 
         if (isPlySequence(filenames)) {
             // handle ply sequence
@@ -329,7 +367,7 @@ const initFileHandler = (scene: Scene, events: Events, dropTarget: HTMLElement) 
             // check for unrecognized file types
             for (let i = 0; i < filenames.length; i++) {
                 const filename = filenames[i].toLowerCase();
-                if (['.ssproj', '.ply', '.splat', '.sog', '.webp', 'images.txt', '.json', '.ksplat', '.spz'].every(ext => !filename.endsWith(ext))) {
+                if (['.ssproj', '.ply', '.splat', '.sog', '.webp', '.png', 'images.txt', '.json', '.ksplat', '.spz'].every(ext => !filename.endsWith(ext))) {
                     await showLoadError('Unrecognized file type', filename);
                     return;
                 }
@@ -346,6 +384,10 @@ const initFileHandler = (scene: Scene, events: Events, dropTarget: HTMLElement) 
                     // load gaussian splat model
                     const model = await importSplatModel([files[i]], animationFrame);
                     if (model) result.push(model);
+                } else if (filename.endsWith('.png')) {
+                    // load image as a flat plane
+                    const image = await importImage(files[i]);
+                    if (image) result.push(image);
                 } else if (filename.endsWith('images.txt')) {
                     // load colmap frames
                     await loadImagesTxt(files[i], events);
@@ -369,7 +411,7 @@ const initFileHandler = (scene: Scene, events: Events, dropTarget: HTMLElement) 
         fileSelector = document.createElement('input');
         fileSelector.setAttribute('id', 'file-selector');
         fileSelector.setAttribute('type', 'file');
-        fileSelector.setAttribute('accept', '.ply,.splat,meta.json,.json,.webp,.ssproj,.sog,.lcc,.bin,.txt,.ksplat,.spz');
+        fileSelector.setAttribute('accept', '.ply,.splat,meta.json,.json,.webp,.png,.ssproj,.sog,.lcc,.bin,.txt,.ksplat,.spz');
         fileSelector.setAttribute('multiple', 'true');
 
         fileSelector.onchange = () => {

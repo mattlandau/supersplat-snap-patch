@@ -249,6 +249,12 @@ class Scene {
             this.remove(splat);
             (splat as Splat).destroy();
         });
+
+        const images = this.getElementsByType(ElementType.image);
+        images.forEach((image) => {
+            this.remove(image);
+            image.destroy();
+        });
     }
 
     // add a scene element
